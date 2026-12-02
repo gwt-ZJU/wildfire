@@ -84,7 +84,8 @@ def main():
     net = DualBranchHeatmapNet(in_ch=n_in, n_cls=2,
                                backbone=cfg["train"]["backbone"],
                                pretrained=cfg["train"]["pretrained"],
-                               out_stride=cfg["train"].get("out_stride", 1)).to(dev)
+                               out_stride=cfg["train"].get("out_stride", 1),
+                               gated_fusion=cfg["train"].get("gated_fusion", False)).to(dev)
     loss_fn = PenaltyReducedFocalLoss(cfg["loss"]["focal_alpha"], cfg["loss"]["focal_beta"])
     freeze_until = cfg["train"].get("freeze_until", "")
     frozen = []

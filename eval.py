@@ -48,7 +48,8 @@ def main():
     n_in = len(cfg["tiling"]["bands"]) + len(cfg["tiling"].get("derived_channels", ()))
     net = DualBranchHeatmapNet(in_ch=n_in, n_cls=2,
                                backbone=cfg["train"]["backbone"],
-                               pretrained=False, out_stride=stride).to(dev)
+                               pretrained=False, out_stride=stride,
+                               gated_fusion=cfg["train"].get("gated_fusion", False)).to(dev)
     net.load_state_dict(torch.load(args.ckpt, map_location=dev))
     net.eval()
 

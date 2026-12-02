@@ -1,0 +1,46 @@
+project: camp_5km_point_pilot
+paths:
+  before_tif: K:/code/global_wildfire/camp_before_after_5km/before/camp_naip_2018_5km_4band.tif
+  after_tif: K:/code/global_wildfire/camp_before_after_5km/after/camp_naip_2020_5km_4band.tif
+  usgs_points_geojson: K:/code/global_wildfire/camp_before_after_5km/usgs_missed_binary_pairs/usgs_model_property_match_audit.geojson
+  fire_perimeter_gpkg: K:/code/global_wildfire/data/mtbs_matched/mtbs_boundaries.gpkg
+  fire_name: CAMP
+  out_dir: K:/code/global_wildfire/code/data/processed/camp_10km
+  splits_dir: K:/code/global_wildfire/code/data/splits
+tiling:
+  tile_size: 512
+  stride: 384            # 25% overlap
+  target_gsd_m: 0.6      # pilot 原生；多年扩展改 1.0
+  bands: [red, green, blue, nir]
+  derived_channels: []              # 消融结论：636 块规模下无增益（test 全阈值打平），代码保留默认关闭
+  perimeter_buffer_m: 200
+heatmap:
+  sigma_m: 2.5           # ≈4.2 px @0.6m
+split:
+  block_size_m: 500
+  ratios: {train: 0.7, val: 0.15, test: 0.15}
+  seed: 42
+loss:
+  focal_alpha: 2.0
+  focal_beta: 4.0
+train:
+  epochs: 80             # 增广+冻结后有效样本更难记，60->80 给更多收敛余地
+  batch_size: 8
+  lr: 1.0e-4
+  weight_decay: 1.0e-3   # 1e-4->1e-3 压制小数据过拟合（train_loss 0.0004 vs val f1 回落）
+  backbone: resnet50
+  pretrained: true
+  decoder_lr_mult: 1.0    # 本轮单变量：只验 /4 设计（解码器与骨干同 lr）
+  out_stride: 4
+  gated_fusion: true            # 创新①变化门控非对称融合（spec 2026-12-02，val 验收线 0.746）           # CenterNet 式 /4 热图训练+解码（模型/数据集/解码统一从此读）
+  grad_clip_norm: 10.0
+  warmup_epochs: 5
+  num_workers: 4
+  amp: true
+  augment: true           # D4 几何增广：pre/post/点同一 dihedral 变换，仅 train split
+  freeze_until: layer2    # 冻结 stem/layer1/layer2 含其 BN，压制小数据记忆
+eval:
+  max_match_dist_m: 10.0
+  score_thresh: 0.25
+  topk_per_tile: 128
+  nms_radius_px: 6

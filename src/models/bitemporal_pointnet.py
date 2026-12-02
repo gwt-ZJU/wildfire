@@ -22,9 +22,12 @@ BACKBONES = {
 
 
 class DualBranchHeatmapNet(nn.Module):
-    def __init__(self, in_ch=4, n_cls=2, backbone="resnet50", pretrained=True, out_stride=1):
+    def __init__(self, in_ch=4, n_cls=2, backbone="resnet50", pretrained=True, out_stride=1,
+                 gated_fusion=False):
         super().__init__()
         self.out_stride = out_stride
+        self.gated_fusion = gated_fusion
+        self.last_gates = []  # 门控模式缓存各级门图，供机制分析（训练外读取）
         factory, chs, weights_enum = BACKBONES[backbone]
         m = factory(weights=weights_enum if pretrained else None)
         conv1 = m.conv1
@@ -36,7 +39,14 @@ class DualBranchHeatmapNet(nn.Module):
         self.stem = nn.Sequential(m.conv1, m.bn1, m.relu, m.maxpool)  # /4（含 maxpool，与 ImageNet 权重对齐）
         self.layer1, self.layer2 = m.layer1, m.layer2              # /4, /8
         self.layer3, self.layer4 = m.layer3, m.layer4              # /16, /32
-        self.lateral = nn.ModuleList([nn.Conv2d(c * 3, 128, 1) for c in chs])  # pre|post|absdiff
+        if gated_fusion:
+            # 变化门控非对称融合：g 压 post 主导 / 1-g 压 pre 主导，差分恒在（spec 2026-12-02）
+            self.gate_conv = nn.ModuleList([nn.Conv2d(c * 3, 1, 1) for c in chs])
+            self.lat_pre = nn.ModuleList([nn.Conv2d(c, 128, 1) for c in chs])
+            self.lat_post = nn.ModuleList([nn.Conv2d(c, 128, 1) for c in chs])
+            self.lat_diff = nn.ModuleList([nn.Conv2d(c, 128, 1) for c in chs])
+        else:
+            self.lateral = nn.ModuleList([nn.Conv2d(c * 3, 128, 1) for c in chs])  # pre|post|absdiff
         self.head = nn.Sequential(nn.Conv2d(128, 128, 3, padding=1), nn.ReLU(inplace=True),
                                   nn.Conv2d(128, n_cls, 1))
 
@@ -51,8 +61,16 @@ class DualBranchHeatmapNet(nn.Module):
     def forward(self, pre, post):
         fp, fo = self._encode(pre), self._encode(post)
         x = None
+        self.last_gates = []
         for i in reversed(range(4)):
-            d = self.lateral[i](torch.cat([fp[i], fo[i], (fp[i] - fo[i]).abs()], dim=1))
+            diff = (fp[i] - fo[i]).abs()
+            if self.gated_fusion:
+                g = torch.sigmoid(self.gate_conv[i](torch.cat([fp[i], fo[i], diff], dim=1)))
+                self.last_gates.append(g.detach())
+                d = ((1 - g) * self.lat_pre[i](fp[i]) + g * self.lat_post[i](fo[i])
+                     + self.lat_diff[i](diff))
+            else:
+                d = self.lateral[i](torch.cat([fp[i], fo[i], diff], dim=1))
             x = d if x is None else d + F.interpolate(x, size=d.shape[-2:], mode="nearest")
         if self.out_stride == 1:
             x = F.interpolate(x, scale_factor=4, mode="bilinear", align_corners=False)  # /4 -> 全分辨率
