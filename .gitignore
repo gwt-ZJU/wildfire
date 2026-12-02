@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+data/processed/
+data/raw/
+checkpoints/
+outputs/
+.pytest_cache/
