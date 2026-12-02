@@ -1,0 +1,42 @@
+project: camp_5km_point_pilot
+paths:
+  before_tif: K:/code/global_wildfire/camp_before_after_5km/before/camp_naip_2018_5km_4band.tif
+  after_tif: K:/code/global_wildfire/camp_before_after_5km/after/camp_naip_2020_5km_4band.tif
+  usgs_points_geojson: K:/code/global_wildfire/camp_before_after_5km/usgs_missed_binary_pairs/usgs_model_property_match_audit.geojson
+  fire_perimeter_gpkg: K:/code/global_wildfire/data/mtbs_matched/mtbs_boundaries.gpkg
+  fire_name: CAMP
+  out_dir: K:/code/global_wildfire/code/data/processed/camp_5km
+  splits_dir: K:/code/global_wildfire/code/data/splits
+tiling:
+  tile_size: 512
+  stride: 384            # 25% overlap
+  target_gsd_m: 0.6      # pilot 原生；多年扩展改 1.0
+  bands: [red, green, blue, nir]
+  perimeter_buffer_m: 200
+heatmap:
+  sigma_m: 2.5           # ≈4.2 px @0.6m
+split:
+  block_size_m: 500
+  ratios: {train: 0.7, val: 0.15, test: 0.15}
+  seed: 42
+loss:
+  focal_alpha: 2.0
+  focal_beta: 4.0
+train:
+  epochs: 60
+  batch_size: 8
+  lr: 1.0e-4
+  weight_decay: 1.0e-4
+  backbone: resnet50
+  pretrained: true
+  decoder_lr_mult: 1.0    # 本轮单变量：只验 /4 设计（解码器与骨干同 lr）
+  out_stride: 4           # CenterNet 式 /4 热图训练+解码（模型/数据集/解码统一从此读）
+  grad_clip_norm: 10.0
+  warmup_epochs: 5
+  num_workers: 4
+  amp: true
+eval:
+  max_match_dist_m: 10.0
+  score_thresh: 0.25
+  topk_per_tile: 128
+  nms_radius_px: 6

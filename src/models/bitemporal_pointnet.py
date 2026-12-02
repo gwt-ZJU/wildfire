@@ -1,0 +1,59 @@
+"""试点基线网络：共享权重孪生骨干 + concat/diff 特征 + 轻量 FPN -> 2 通道热图 logits。
+
+正式论文模型（Prior-Guided Dual-Branch）在此骨架上演进，接口保持 forward(pre, post) 不变。
+通道约定：输出通道 0=intact, 1=damaged。
+"""
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from src.utils.env_bootstrap import ensure_dlls
+
+ensure_dlls()  # Windows: 必须先于 torchvision
+import torchvision  # noqa: E402
+
+
+BACKBONES = {
+    "resnet18": (torchvision.models.resnet18, (64, 128, 256, 512),
+                 torchvision.models.ResNet18_Weights.IMAGENET1K_V1),
+    "resnet50": (torchvision.models.resnet50, (256, 512, 1024, 2048),
+                 torchvision.models.ResNet50_Weights.IMAGENET1K_V1),  # V1 命中本机缓存，禁止 DEFAULT(V2)
+}
+
+
+class DualBranchHeatmapNet(nn.Module):
+    def __init__(self, in_ch=4, n_cls=2, backbone="resnet50", pretrained=True, out_stride=1):
+        super().__init__()
+        self.out_stride = out_stride
+        factory, chs, weights_enum = BACKBONES[backbone]
+        m = factory(weights=weights_enum if pretrained else None)
+        conv1 = m.conv1
+        m.conv1 = nn.Conv2d(in_ch, 64, 7, 2, 3, bias=False)
+        if pretrained:
+            with torch.no_grad():
+                m.conv1.weight[:, :3] = conv1.weight.data          # RGB 复用 ImageNet 权重
+                m.conv1.weight[:, 3:] = conv1.weight.data.mean(dim=1, keepdim=True)  # NIR 用 RGB 通道均值初始化
+        self.stem = nn.Sequential(m.conv1, m.bn1, m.relu, m.maxpool)  # /4（含 maxpool，与 ImageNet 权重对齐）
+        self.layer1, self.layer2 = m.layer1, m.layer2              # /4, /8
+        self.layer3, self.layer4 = m.layer3, m.layer4              # /16, /32
+        self.lateral = nn.ModuleList([nn.Conv2d(c * 3, 128, 1) for c in chs])  # pre|post|absdiff
+        self.head = nn.Sequential(nn.Conv2d(128, 128, 3, padding=1), nn.ReLU(inplace=True),
+                                  nn.Conv2d(128, n_cls, 1))
+
+    def _encode(self, x):
+        s = self.stem(x)
+        f1 = self.layer1(s)
+        f2 = self.layer2(f1)
+        f3 = self.layer3(f2)
+        f4 = self.layer4(f3)
+        return [f1, f2, f3, f4]
+
+    def forward(self, pre, post):
+        fp, fo = self._encode(pre), self._encode(post)
+        x = None
+        for i in reversed(range(4)):
+            d = self.lateral[i](torch.cat([fp[i], fo[i], (fp[i] - fo[i]).abs()], dim=1))
+            x = d if x is None else d + F.interpolate(x, size=d.shape[-2:], mode="nearest")
+        if self.out_stride == 1:
+            x = F.interpolate(x, scale_factor=4, mode="bilinear", align_corners=False)  # /4 -> 全分辨率
+        return self.head(x)  # out_stride=4: (B,n_cls,H/4,W/4)；=1: (B,n_cls,H,W) 兼容旧路径
