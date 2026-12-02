@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 
 
@@ -41,3 +42,26 @@ def test_decode_cross_channel_nms_and_topk():
     hm = np.maximum(a, b * (np.arange(2).reshape(2, 1, 1) == 1))  # ch0 满 1.0, ch1 0.5
     peaks = decode_peaks(hm, threshold=0.3, topk=8, nms_radius_px=6)
     assert len(peaks) == 1 and peaks[0][2] == 0  # 保留 ch0 高分
+
+
+def test_evaluator_perfect_partial_and_far():
+    from src.utils.evaluator import match_and_score
+    gt = [(100.0, 200.0, 1), (300.0, 60.0, 0), (400.0, 400.0, 1)]
+    m = match_and_score(gt, [(100.0, 200.0, 1), (300.0, 60.0, 0)], max_dist_px=10 / 0.6)
+    assert m["point_f1"] == pytest.approx(2 * 2 / (2 + 3))
+    assert m["n_match"] == 2 and m["cls_correct"] == 2 and m["n_fp"] == 0 and m["n_fn"] == 1
+    m2 = match_and_score(gt, [(100.0, 200.0, 1), (5000.0, 5000.0, 0)], max_dist_px=10 / 0.6)
+    assert m2["n_match"] == 1 and m2["n_fp"] == 1 and m2["n_fn"] == 2
+    m3 = match_and_score(gt, [(100.0, 200.0, 0)], max_dist_px=10 / 0.6)  # 位置对但类别错
+    assert m3["n_match"] == 1 and m3["cls_correct"] == 0 and m3["cls_f1"] == 0.0
+
+
+def test_evaluator_empty_and_aggregate():
+    from src.utils.evaluator import match_and_score, aggregate
+    m0 = match_and_score([], [(5.0, 5.0, 1)], max_dist_px=16.7)
+    assert m0["n_gt"] == 0 and m0["n_pred"] == 1 and m0["point_f1"] == 0.0
+    gt = [(10.0, 10.0, 1), (20.0, 20.0, 0)]
+    perfect = match_and_score(gt, [(10.0, 10.0, 1), (20.0, 20.0, 0)], max_dist_px=16.7)
+    agg = aggregate([perfect, perfect])
+    assert agg["point_f1"] == pytest.approx(1.0) and agg["cls_f1"] == pytest.approx(1.0)
+    assert agg["n_match"] == 4 and agg["mean_match_dist_px"] == pytest.approx(0.0)
