@@ -85,7 +85,8 @@ def main():
                                backbone=cfg["train"]["backbone"],
                                pretrained=cfg["train"]["pretrained"],
                                out_stride=cfg["train"].get("out_stride", 1),
-                               gated_fusion=cfg["train"].get("gated_fusion", False)).to(dev)
+                               gated_fusion=cfg["train"].get("gated_fusion", False),
+                               context_module=cfg["train"].get("context_module", False)).to(dev)
     loss_fn = PenaltyReducedFocalLoss(cfg["loss"]["focal_alpha"], cfg["loss"]["focal_beta"])
     freeze_until = cfg["train"].get("freeze_until", "")
     frozen = []

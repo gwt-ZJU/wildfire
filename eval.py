@@ -49,7 +49,8 @@ def main():
     net = DualBranchHeatmapNet(in_ch=n_in, n_cls=2,
                                backbone=cfg["train"]["backbone"],
                                pretrained=False, out_stride=stride,
-                               gated_fusion=cfg["train"].get("gated_fusion", False)).to(dev)
+                               gated_fusion=cfg["train"].get("gated_fusion", False),
+                               context_module=cfg["train"].get("context_module", False)).to(dev)
     net.load_state_dict(torch.load(args.ckpt, map_location=dev))
     net.eval()
 

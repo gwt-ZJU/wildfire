@@ -21,12 +21,37 @@ BACKBONES = {
 }
 
 
+class ContextBlock(nn.Module):
+    """轻量全局上下文：pre-norm 单头自注意力 + 残差（投影零初始化 => 初始恒等，保底不劣化）。
+
+    spec 2026-12-02：插在 FPN 融合后的 /32、/16 层（token 数 256/1024，计算可忽略），
+    为遮挡建筑提供邻域布局的长程推理。"""
+
+    def __init__(self, ch=128, d=128):
+        super().__init__()
+        self.norm = nn.GroupNorm(8, ch)
+        self.qkv = nn.Conv2d(ch, 3 * d, 1)
+        self.proj = nn.Conv2d(d, ch, 1)
+        self.d = d
+        nn.init.zeros_(self.proj.weight)
+        nn.init.zeros_(self.proj.bias)  # 残差恒等初始化
+
+    def forward(self, x):
+        B, C, H, W = x.shape
+        q, k, v = self.qkv(self.norm(x)).chunk(3, dim=1)
+        q, k, v = (t.flatten(2).transpose(1, 2) for t in (q, k, v))  # (B, N, d)
+        att = torch.softmax(q @ k.transpose(-2, -1) / self.d ** 0.5, dim=-1)
+        o = (att @ v).transpose(1, 2).reshape(B, self.d, H, W)
+        return x + self.proj(o)
+
+
 class DualBranchHeatmapNet(nn.Module):
     def __init__(self, in_ch=4, n_cls=2, backbone="resnet50", pretrained=True, out_stride=1,
-                 gated_fusion=False):
+                 gated_fusion=False, context_module=False):
         super().__init__()
         self.out_stride = out_stride
         self.gated_fusion = gated_fusion
+        self.context_module = context_module
         self.last_gates = []  # 门控模式缓存各级门图，供机制分析（训练外读取）
         factory, chs, weights_enum = BACKBONES[backbone]
         m = factory(weights=weights_enum if pretrained else None)
@@ -47,6 +72,8 @@ class DualBranchHeatmapNet(nn.Module):
             self.lat_diff = nn.ModuleList([nn.Conv2d(c, 128, 1) for c in chs])
         else:
             self.lateral = nn.ModuleList([nn.Conv2d(c * 3, 128, 1) for c in chs])  # pre|post|absdiff
+        if context_module:
+            self.ctx = nn.ModuleList([ContextBlock(128, 128), ContextBlock(128, 128)])  # /32, /16
         self.head = nn.Sequential(nn.Conv2d(128, 128, 3, padding=1), nn.ReLU(inplace=True),
                                   nn.Conv2d(128, n_cls, 1))
 
@@ -71,6 +98,8 @@ class DualBranchHeatmapNet(nn.Module):
                      + self.lat_diff[i](diff))
             else:
                 d = self.lateral[i](torch.cat([fp[i], fo[i], diff], dim=1))
+            if self.context_module and i >= 2:  # 顶层 /32(i=3) 与次顶层 /16(i=2) 注入全局上下文
+                d = self.ctx[3 - i](d)
             x = d if x is None else d + F.interpolate(x, size=d.shape[-2:], mode="nearest")
         if self.out_stride == 1:
             x = F.interpolate(x, scale_factor=4, mode="bilinear", align_corners=False)  # /4 -> 全分辨率
