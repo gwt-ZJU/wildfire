@@ -52,3 +52,19 @@ def test_block_split_no_leakage_and_deterministic(tmp_path):
     assert blocks.groupby(["bx", "cy"])["s"].nunique().max() == 1
     for part in ["train", "val", "test"]:
         assert (s1 == part).mean() > 0.05, "三份都不能为空"
+
+
+def test_combined_global_cy_no_block_alias():
+    # 北区 tile (row0=100) 与南区 tile (row0=100) 的全局 cy 必须差 8335
+    # （从而 500m 块 id 不同，杜绝跨区泄漏）——直接测 build_combined 的辅助函数
+    from src.preprocess.build_combined import global_cy
+    assert global_cy("n", 100 + 256) == 100 + 256
+    assert global_cy("s", 100 + 256) == 100 + 256 + 8335
+
+
+def test_combined_points_within_bounds(tmp_path):
+    from src.preprocess.build_combined import extract_camp_points
+    df = extract_camp_points(r"K:/code/global_wildfire/data/mtbs_matched/usgs_inside_mtbs.gpkg")
+    assert 9000 <= len(df) <= 9150
+    assert df.x.between(-13539000, -13534000).all() and df.y.between(4830000, 4840000).all()
+    assert ((df.label == 1).sum(), (df.label == 0).sum()) == (7837, 1234)
