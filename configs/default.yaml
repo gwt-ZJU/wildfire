@@ -12,7 +12,7 @@ tiling:
   stride: 384            # 25% overlap
   target_gsd_m: 0.6      # pilot 原生；多年扩展改 1.0
   bands: [red, green, blue, nir]
-  derived_channels: [ndvi, dndvi]   # 派生光谱通道：归一化前从原始 DN 现算
+  derived_channels: []              # 消融结论：636 块规模下无增益（test 全阈值打平），代码保留默认关闭
   perimeter_buffer_m: 200
 heatmap:
   sigma_m: 2.5           # ≈4.2 px @0.6m
