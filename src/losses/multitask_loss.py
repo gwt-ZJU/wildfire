@@ -16,6 +16,7 @@ class PenaltyReducedFocalLoss(nn.Module):
             pred = torch.sigmoid(logits).clamp(1e-9, 1 - 1e-9)
             pos = (target == 1).float()
             pos_loss = torch.log(pred) * (1 - pred).pow(self.alpha) * pos
-            neg_loss = pred.pow(self.beta) * torch.log(1 - pred) * (1 - pos)
+            skirt = (1 - target).pow(self.beta)  # CenterNet 正典：裙边(0<Y<1)降权，不当全额负样本
+            neg_loss = skirt * pred.pow(self.beta) * torch.log(1 - pred) * (1 - pos)
             n_pos = pos.sum().clamp(min=1.0)
             return -(pos_loss.sum() + neg_loss.sum()) / n_pos
