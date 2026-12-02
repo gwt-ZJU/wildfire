@@ -4,15 +4,17 @@
 
 ```text
 wildfire-point-cd/            # 完整仓库（含全部历史/测试/spec/报告）
-├── data/raw/                 # 原始输入（随包携带）
-│   ├── naip/north|south/     #   两个 5km ROI 的 before/after GeoTIFF（可重建 camp_10km）
+├── data/raw/                 # 原始输入（随包携带，~624MB）
+│   ├── naip/north|south/     #   两个 5km ROI 的 before/after GeoTIFF（camp_10km 可由此重建）
 │   ├── mtbs_boundaries.gpkg  #   火边界（含 CAMP）
 │   ├── usgs_inside_mtbs.gpkg #   全火场 USGS 点（20,762，Albers 投影）
 │   └── usgs_model_property_match_audit.geojson
-├── data/processed/camp_10km/ # 现役数据集（966 块，开箱即训）
 ├── checkpoints/best_10km_champion.pt   # 冠军权重（val 0.741 / test 0.745）
 └── scripts/download_full_fire_naip.py # 全火场下载器（断点续传）
 ```
+
+> 10km 切片数据**不在包内**（全火场管线自建数据集；如需 10km 基线复现：
+> `python -m src.preprocess.build_combined --config configs/camp_10km.yaml`，~9 分钟由 data/raw 重建）
 
 ## 1. 环境
 
