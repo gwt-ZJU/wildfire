@@ -67,6 +67,7 @@ def main():
     ap.add_argument("--batch-size", type=int, default=None)
     ap.add_argument("--num-workers", type=int, default=None)
     ap.add_argument("--no-amp", action="store_true", help="禁用 AMP（fp32），冒烟诊断用")
+    ap.add_argument("--val-every", type=int, default=1, help="每 N 个 epoch 验证一次（大场景省时，末轮必验）")
     ap.add_argument("--out", default="checkpoints")
     args = ap.parse_args()
 
@@ -140,7 +141,7 @@ def main():
         if args.overfit:
             tr_f1 = quick_val(net, tr_loader, cfg, dev)["point_f1"]
             line += f" | train point_f1 {tr_f1:.3f}"
-        if va_loader is not None:
+        if va_loader is not None and ((epoch + 1) % max(1, args.val_every) == 0 or epoch == epochs - 1):
             va = quick_val(net, va_loader, cfg, dev)
             line += (f" | val point_f1 {va['point_f1']:.3f} p/r {va['point_precision']:.3f}"
                      f"/{va['point_recall']:.3f} cls_f1 {va['cls_f1']:.3f}")

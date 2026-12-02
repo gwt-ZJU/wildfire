@@ -1,12 +1,12 @@
 project: camp_5km_point_pilot
 paths:
-  before_tif: K:/code/global_wildfire/camp_before_after_5km/before/camp_naip_2018_5km_4band.tif
-  after_tif: K:/code/global_wildfire/camp_before_after_5km/after/camp_naip_2020_5km_4band.tif
-  usgs_points_geojson: K:/code/global_wildfire/camp_before_after_5km/usgs_missed_binary_pairs/usgs_model_property_match_audit.geojson
-  fire_perimeter_gpkg: K:/code/global_wildfire/data/mtbs_matched/mtbs_boundaries.gpkg
+  before_tif: data/raw/naip/north/before.tif
+  after_tif: data/raw/naip/north/after.tif
+  usgs_points_geojson: data/raw/usgs_model_property_match_audit.geojson
+  fire_perimeter_gpkg: data/raw/mtbs_boundaries.gpkg
   fire_name: CAMP
-  out_dir: K:/code/global_wildfire/code/data/processed/camp_10km
-  splits_dir: K:/code/global_wildfire/code/data/splits
+  out_dir: data/processed/camp_10km
+  splits_dir: data/splits
 tiling:
   tile_size: 512
   stride: 384            # 25% overlap
