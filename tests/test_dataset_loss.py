@@ -51,6 +51,50 @@ def test_dataset_normalization_and_with_points(tmp_path):
     assert pts == [[10.0, 20.0, 0]]
 
 
+def test_dihedral_points_follow_image():
+    from src.datasets.wildfire_dataset import _dihedral_img, _dihedral_points
+    S = 64
+    for k in range(8):
+        img = np.zeros((1, S, S), np.float32)
+        img[0, 20, 35] = 1.0  # (row=20, col=35)
+        pts = [[35.0, 20.0, 1]]
+        img2 = _dihedral_img(img, k)
+        pts2 = _dihedral_points(pts, k, S)
+        y2, x2 = np.nonzero(img2[0])
+        assert len(x2) == 1 and len(y2) == 1
+        assert abs(pts2[0][0] - x2[0]) < 1.0 and abs(pts2[0][1] - y2[0]) < 1.0, f"k={k}"
+        assert pts2[0][2] == 1
+
+
+def test_dataset_augment_roundtrip_and_off(tmp_path):
+    from src.datasets.wildfire_dataset import WildfireDataset
+    _fake_tile(str(tmp_path), "ta", [[35.0, 20.0, 1]])
+    # pre/post 同格点打上可区分标记：验证同一 k 同步施加、热图峰随变换后的点走
+    z = np.load(f"{tmp_path}/tiles/ta.npz")
+    pre, post = z["pre"].copy(), z["post"].copy()
+    pre[0, 20, 35] = 255
+    post[0, 20, 35] = 200
+    np.savez(f"{tmp_path}/tiles/ta.npz", pre=pre, post=post)
+
+    ds_off = WildfireDataset(str(tmp_path), ["ta"], sigma_px=4.0, with_points=True)
+    _, _, _, pts = ds_off[0]
+    assert pts == [[35.0, 20.0, 1]]  # 不增广时坐标原样
+
+    ds_on = WildfireDataset(str(tmp_path), ["ta"], sigma_px=4.0, with_points=True, augment=True)
+    np.random.seed(0)
+    pre1, post1, hm1, pts1 = ds_on[0]
+    np.random.seed(0)
+    pre2, post2, hm2, pts2 = ds_on[0]
+    assert torch.equal(pre1, pre2) and torch.equal(post1, post2) and pts1 == pts2  # 同种子可复现
+    py, px = (pre1[0] == pre1[0].max()).nonzero().flatten().tolist()
+    qy, qx = (post1[0] == post1[0].max()).nonzero().flatten().tolist()
+    assert [px, py] == [pts1[0][0], pts1[0][1]] and [qx, qy] == [pts1[0][0], pts1[0][1]]
+    for _ in range(16):  # 覆盖多种 k：形状不变、锚点峰在变换后的点上
+        p, q, h, pts_k = ds_on[0]
+        assert p.shape == q.shape == (4, 512, 512) and h.shape == (2, 512, 512)
+        assert h[int(pts_k[0][2]), int(pts_k[0][1]), int(pts_k[0][0])] == 1.0
+
+
 def test_focal_loss_perfect_and_bad():
     from src.losses.multitask_loss import PenaltyReducedFocalLoss
     loss_fn = PenaltyReducedFocalLoss(alpha=2.0, beta=4.0)

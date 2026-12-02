@@ -24,18 +24,20 @@ def build_loaders(cfg, overfit=None, batch_size=None, num_workers=None):
     bs = batch_size or cfg["train"]["batch_size"]
     nw = cfg["train"]["num_workers"] if num_workers is None else num_workers
 
-    def mk(ids, shuffle, with_points):
+    def mk(ids, shuffle, with_points, augment=False):
         ds = WildfireDataset(root, ids, sigma_px=sigma_px,
                              band_mean=stats["band_mean"], band_std=stats["band_std"],
-                             with_points=with_points, out_stride=cfg["train"].get("out_stride", 1))
+                             with_points=with_points, out_stride=cfg["train"].get("out_stride", 1),
+                             augment=augment)
         return DataLoader(ds, batch_size=bs, shuffle=shuffle, num_workers=nw,
                           collate_fn=collate_fn, pin_memory=True, drop_last=shuffle)
 
     if overfit:
         ids = idx[idx.n_points > 0].tile_id.head(overfit).tolist()
-        return mk(ids, True, True), None, ids
-    return (mk(idx[idx.split == "train"].tile_id.tolist(), True, False),
-            mk(idx[idx.split == "val"].tile_id.tolist(), False, True), None)
+        return mk(ids, True, True), None, ids  # overfit 冒烟禁用增广，保持纯可学性语义
+    return (mk(idx[idx.split == "train"].tile_id.tolist(), True, False,
+               augment=bool(cfg["train"].get("augment", True))),
+            mk(idx[idx.split == "val"].tile_id.tolist(), False, True), None)  # val 永不增广
 
 
 def quick_val(net, loader, cfg, dev):
@@ -82,8 +84,18 @@ def main():
                                pretrained=cfg["train"]["pretrained"],
                                out_stride=cfg["train"].get("out_stride", 1)).to(dev)
     loss_fn = PenaltyReducedFocalLoss(cfg["loss"]["focal_alpha"], cfg["loss"]["focal_beta"])
+    freeze_until = cfg["train"].get("freeze_until", "")
+    frozen = []
+    if freeze_until:
+        order = ["stem", "layer1", "layer2", "layer3", "layer4"]
+        frozen = order[:order.index(freeze_until) + 1] if freeze_until in order else []
+        for name in frozen:
+            mod = getattr(net, name)
+            for p in mod.parameters():
+                p.requires_grad = False
     dec_params = [p for n, p in net.named_parameters() if n.startswith(("lateral.", "head."))]
-    enc_params = [p for n, p in net.named_parameters() if not n.startswith(("lateral.", "head."))]
+    enc_params = [p for n, p in net.named_parameters()
+                  if not n.startswith(("lateral.", "head.")) and p.requires_grad]
     opt = torch.optim.AdamW([
         {"params": enc_params, "lr": lr},
         {"params": dec_params, "lr": lr * cfg["train"].get("decoder_lr_mult", 10.0)},
@@ -97,11 +109,14 @@ def main():
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda)
     amp = cfg["train"]["amp"] and not args.no_amp
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
-    print(f"[{tag}] train_tiles={len(tr_loader.dataset)} epochs={epochs} lr={lr} dev={dev}")
+    print(f"[{tag}] train_tiles={len(tr_loader.dataset)} epochs={epochs} lr={lr} dev={dev}"
+          f" freeze={'+'.join(frozen) or 'none'} aug={tr_loader.dataset.augment}")
 
     best_f1 = -1.0
     for epoch in range(epochs):
         net.train()
+        for name in frozen:  # 冻结模块 BN 拉回 eval，小批量防 running stats 漂移
+            getattr(net, name).eval()
         tot = 0.0
         for pre, post, hm, *_ in tr_loader:
             pre, post, hm = pre.to(dev), post.to(dev), hm.to(dev)

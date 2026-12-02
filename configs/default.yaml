@@ -23,10 +23,10 @@ loss:
   focal_alpha: 2.0
   focal_beta: 4.0
 train:
-  epochs: 60
+  epochs: 80             # 增广+冻结后有效样本更难记，60->80 给更多收敛余地
   batch_size: 8
   lr: 1.0e-4
-  weight_decay: 1.0e-4
+  weight_decay: 1.0e-3   # 1e-4->1e-3 压制小数据过拟合（train_loss 0.0004 vs val f1 回落）
   backbone: resnet50
   pretrained: true
   decoder_lr_mult: 1.0    # 本轮单变量：只验 /4 设计（解码器与骨干同 lr）
@@ -35,6 +35,8 @@ train:
   warmup_epochs: 5
   num_workers: 4
   amp: true
+  augment: true           # D4 几何增广：pre/post/点同一 dihedral 变换，仅 train split
+  freeze_until: layer2    # 冻结 stem/layer1/layer2 含其 BN，压制小数据记忆
 eval:
   max_match_dist_m: 10.0
   score_thresh: 0.25

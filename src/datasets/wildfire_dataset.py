@@ -9,6 +9,43 @@ import torch
 from torch.utils.data import Dataset
 
 
+def _dihedral_img(a, k):
+    """对 (C,H,W) 数组施加第 k 种 dihedral 变换（k=0..7），H=W 时形状不变。"""
+    if k == 0:
+        return a
+    if k == 1:
+        return np.ascontiguousarray(np.rot90(a, 1, axes=(1, 2)))
+    if k == 2:
+        return np.ascontiguousarray(np.rot90(a, 2, axes=(1, 2)))
+    if k == 3:
+        return np.ascontiguousarray(np.rot90(a, 3, axes=(1, 2)))
+    if k == 4:
+        return np.ascontiguousarray(np.flip(a, 2))                      # 左右翻
+    if k == 5:
+        return np.ascontiguousarray(np.rot90(np.flip(a, 2), 1, axes=(1, 2)))
+    if k == 6:
+        return np.ascontiguousarray(np.flip(a, 1))                      # 上下翻
+    return np.ascontiguousarray(np.rot90(np.flip(a, 1), 1, axes=(1, 2)))
+
+
+def _dihedral_points(points, k, size):
+    """与 _dihedral_img 同一 k 的点坐标 (x, y, label) 变换；size 为边长（H=W）。
+
+    索引空间的连续延拓（整数格点精确对应，经验测试 test_dihedral_points_follow_image 验证）。
+    rot90(k=1) 将格点 [row,col]->[S-1-col,row]，即 (x,y)->(y,S-1-x)；flip(axis=2) 为左右翻：
+      k=0 (x, y)          k=1 (y, S-1-x)      k=2 (S-1-x, S-1-y)  k=3 (S-1-y, x)
+      k=4 (S-1-x, y)      k=5 (y, x)          k=6 (x, S-1-y)      k=7 (S-1-y, S-1-x)
+    """
+    S = size
+    fx = {1: lambda x, y: (y, S - 1 - x), 2: lambda x, y: (S - 1 - x, S - 1 - y),
+          3: lambda x, y: (S - 1 - y, x), 4: lambda x, y: (S - 1 - x, y),
+          5: lambda x, y: (y, x), 6: lambda x, y: (x, S - 1 - y),
+          7: lambda x, y: (S - 1 - y, S - 1 - x)}.get(k)
+    if fx is None:  # k == 0 恒等
+        return [[p[0], p[1], p[2]] for p in points]
+    return [[*fx(p[0], p[1]), p[2]] for p in points]
+
+
 def make_gaussian_heatmap(shape_hw, points, sigma_px, out_stride=1):
     """points: [(x_local, y_local, label)] 全分辨率像素坐标 -> (2, H//s, W//s) float32。
 
@@ -33,11 +70,13 @@ def make_gaussian_heatmap(shape_hw, points, sigma_px, out_stride=1):
 
 class WildfireDataset(Dataset):
     def __init__(self, root, tile_ids, mode="heatmap", sigma_px=4.0,
-                 band_mean=None, band_std=None, with_points=False, out_stride=1):
+                 band_mean=None, band_std=None, with_points=False, out_stride=1,
+                 augment=False):
         assert mode == "heatmap", "pilot 只实现 heatmap 模式"
         self.root, self.tile_ids, self.sigma_px = root, list(tile_ids), sigma_px
         self.out_stride = out_stride
         self.with_points = with_points
+        self.augment = augment  # D4 几何增广：仅 train split 启用，val/test/overfit 冒烟恒关
         self.mean = self.std = None
         if band_mean is not None:
             # stats.json 的 band 统计为 8 维（pre 0:4 + post 4:8，见 align_and_tile.py）；4 维则 pre/post 共用
@@ -54,18 +93,24 @@ class WildfireDataset(Dataset):
     def __getitem__(self, i):
         tid = self.tile_ids[i]
         d = np.load(f"{self.root}/tiles/{tid}.npz")
-        pre = torch.from_numpy(d["pre"]).float()
-        post = torch.from_numpy(d["post"]).float()
+        ann = json.load(open(f"{self.root}/annotations/{tid}.json", encoding="utf-8"))
+        pre_np, post_np, points = d["pre"], d["post"], ann["points"]
+        if self.augment:  # pre/post/点三者同一 k；热图随后由变换后的点生成，几何对齐不破坏
+            k = int(np.random.randint(8))
+            pre_np = _dihedral_img(pre_np, k)
+            post_np = _dihedral_img(post_np, k)
+            points = _dihedral_points(points, k, pre_np.shape[1])
+        pre = torch.from_numpy(pre_np).float()
+        post = torch.from_numpy(post_np).float()
         if self.mean is not None:
             pre = (pre - self.mean[0]) / self.std[0]
             post = (post - self.mean[1]) / self.std[1]
-        ann = json.load(open(f"{self.root}/annotations/{tid}.json", encoding="utf-8"))
         # sigma_px 为全分辨率像素单位，内部除以 out_stride（物理尺度不变，σ=4.17/4≈1.04 @/4）
         hm = torch.from_numpy(
-            make_gaussian_heatmap((pre.shape[1], pre.shape[2]), ann["points"],
+            make_gaussian_heatmap((pre.shape[1], pre.shape[2]), points,
                                   self.sigma_px / self.out_stride, out_stride=self.out_stride))
         if self.with_points:
-            return pre, post, hm, ann["points"]
+            return pre, post, hm, points
         return pre, post, hm
 
 
