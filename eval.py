@@ -94,10 +94,11 @@ def main():
             for x, y, lab in gt:  # GT：小点
                 ax.plot(x, y, ".", color="red" if lab else "lime", ms=5, mec="white", mew=0.3)
             if show_pred:
-                for x, y, c, s in pr:  # 预测：细空心圈
-                    ax.add_patch(plt.Circle((x, y), 5, fill=False, color="deepskyblue", lw=1.0, ls="--"))
+                for x, y, c, s in pr:  # 预测：细空心圈，按预测类别着色
+                    color = "deepskyblue" if c == 1 else "orange"  # 蓝=判受损, 橙=判完好
+                    ax.add_patch(plt.Circle((x, y), 5, fill=False, color=color, lw=1.0, ls="--"))
         axes[0].set_title(f"{tid} | GT: red=damaged lime=intact (n={len(gt)})")
-        axes[1].set_title(f"preds (dashed): n={len(pr)}")
+        axes[1].set_title(f"preds dashed: blue=damaged orange=intact (n={len(pr)})")
         fig.savefig(f"outputs/eval_vis/{tid}.png", dpi=130, bbox_inches="tight")
         plt.close(fig)
     print(f"vis -> outputs/eval_vis/ ({min(args.max_vis, len(per_tile))} tiles)")
