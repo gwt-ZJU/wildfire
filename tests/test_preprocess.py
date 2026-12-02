@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 import pytest
 
 ROI_BOUNDS = (-13539000.0, 4835000.0, -13534000.0, 4840000.0)
@@ -39,3 +40,15 @@ def test_point_roundtrip_in_tile():
     wx, wy = pixel_to_world(col0 + lx, row0 + ly, ROI_BOUNDS, GSD)
     assert abs(wx - (-13534084.238001686)) < GSD
     assert abs(wy - 4835142.6526039895) < GSD
+
+
+def test_block_split_no_leakage_and_deterministic(tmp_path):
+    from src.preprocess.split_by_block import assign_splits
+    idx = pd.DataFrame({"cx": np.random.uniform(0, 5000, 300), "cy": np.random.uniform(0, 5000, 300)})
+    s1 = assign_splits(idx, block_m=500, ratios=(0.7, 0.15, 0.15), seed=42)
+    s2 = assign_splits(idx, block_m=500, ratios=(0.7, 0.15, 0.15), seed=42)
+    assert (s1 == s2).all(), "划分必须确定可复现"
+    blocks = pd.DataFrame({"bx": (idx.cx // 500).astype(int), "cy": (idx.cy // 500).astype(int), "s": s1})
+    assert blocks.groupby(["bx", "cy"])["s"].nunique().max() == 1
+    for part in ["train", "val", "test"]:
+        assert (s1 == part).mean() > 0.05, "三份都不能为空"
