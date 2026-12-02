@@ -1,16 +1,21 @@
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 
 ROI_BOUNDS = (-13539000.0, 4835000.0, -13534000.0, 4840000.0)
 GSD = 0.5998800239952009
+REPO = Path(__file__).resolve().parents[1]
+AUDIT_GEOJSON = REPO / "data" / "raw" / "usgs_model_property_match_audit.geojson"
+USGS_GPKG = REPO / "data" / "raw" / "usgs_inside_mtbs.gpkg"
 
 
 def test_extract_points_counts(tmp_path):
     from src.preprocess.extract_points import extract_points
-    cfg_points = ("K:/code/global_wildfire/camp_before_after_5km/"
-                  "usgs_missed_binary_pairs/usgs_model_property_match_audit.geojson")
-    df = extract_points(cfg_points, fire_id="CA_2018_CAMP")
+    if not AUDIT_GEOJSON.exists():
+        pytest.skip("audit geojson 不在仓库 data/raw 下")
+    df = extract_points(str(AUDIT_GEOJSON), fire_id="CA_2018_CAMP")
     assert len(df) == 3003
     assert (df.label == 1).sum() == 2558   # bldg_cond == B
     assert (df.label == 0).sum() == 445    # bldg_cond == U
@@ -64,7 +69,9 @@ def test_combined_global_cy_no_block_alias():
 
 def test_combined_points_within_bounds(tmp_path):
     from src.preprocess.build_combined import extract_camp_points
-    df = extract_camp_points(r"K:/code/global_wildfire/data/mtbs_matched/usgs_inside_mtbs.gpkg")
+    if not USGS_GPKG.exists():
+        pytest.skip("usgs gpkg 不在仓库 data/raw 下")
+    df = extract_camp_points(str(USGS_GPKG))
     assert 9000 <= len(df) <= 9150
     assert df.x.between(-13539000, -13534000).all() and df.y.between(4830000, 4840000).all()
     assert ((df.label == 1).sum(), (df.label == 0).sum()) == (7837, 1234)
