@@ -5,3 +5,4 @@ data/raw/
 checkpoints/
 outputs/
 .pytest_cache/
+data/splits/
