@@ -68,13 +68,21 @@ def make_gaussian_heatmap(shape_hw, points, sigma_px, out_stride=1):
     return hm
 
 
+def compute_ndvi(arr):
+    """arr: (4,H,W) 原始 DN（R,G,B,NIR）。NDVI=(NIR-R)/(NIR+R) ∈ [-1,1]，必须在归一化前计算。"""
+    a = arr.astype(np.float32)
+    return (a[3] - a[0]) / (a[3] + a[0] + 1e-6)
+
+
 class WildfireDataset(Dataset):
     def __init__(self, root, tile_ids, mode="heatmap", sigma_px=4.0,
                  band_mean=None, band_std=None, with_points=False, out_stride=1,
-                 augment=False):
+                 augment=False, derived_channels=()):
         assert mode == "heatmap", "pilot 只实现 heatmap 模式"
+        assert set(derived_channels) <= {"ndvi", "dndvi"}, f"未知派生通道: {derived_channels}"
         self.root, self.tile_ids, self.sigma_px = root, list(tile_ids), sigma_px
         self.out_stride = out_stride
+        self.derived = list(derived_channels)
         self.with_points = with_points
         self.augment = augment  # D4 几何增广：仅 train split 启用，val/test/overfit 冒烟恒关
         self.mean = self.std = None
@@ -100,11 +108,20 @@ class WildfireDataset(Dataset):
             pre_np = _dihedral_img(pre_np, k)
             post_np = _dihedral_img(post_np, k)
             points = _dihedral_points(points, k, pre_np.shape[1])
+        # 派生通道：从（可能已增广的）原始 DN 计算——比值特征不可在归一化后求
+        ndvi_pre = ndvi_post = dndvi2 = None
+        if self.derived:
+            ndvi_pre = torch.from_numpy(compute_ndvi(pre_np))
+            ndvi_post = torch.from_numpy(compute_ndvi(post_np))
+            dndvi2 = (ndvi_post - ndvi_pre) / 2.0  # [-1,1] 尺度对齐，两分支共享
         pre = torch.from_numpy(pre_np).float()
         post = torch.from_numpy(post_np).float()
         if self.mean is not None:
             pre = (pre - self.mean[0]) / self.std[0]
             post = (post - self.mean[1]) / self.std[1]
+        if self.derived:
+            pre = torch.cat([pre, ndvi_pre[None], dndvi2[None]])
+            post = torch.cat([post, ndvi_post[None], dndvi2[None]])
         # sigma_px 为全分辨率像素单位，内部除以 out_stride（物理尺度不变，σ=4.17/4≈1.04 @/4）
         hm = torch.from_numpy(
             make_gaussian_heatmap((pre.shape[1], pre.shape[2]), points,

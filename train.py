@@ -26,6 +26,7 @@ def build_loaders(cfg, overfit=None, batch_size=None, num_workers=None):
 
     def mk(ids, shuffle, with_points, augment=False):
         ds = WildfireDataset(root, ids, sigma_px=sigma_px,
+                             derived_channels=cfg["tiling"].get("derived_channels", ()),
                              band_mean=stats["band_mean"], band_std=stats["band_std"],
                              with_points=with_points, out_stride=cfg["train"].get("out_stride", 1),
                              augment=augment)
@@ -79,7 +80,8 @@ def main():
 
     tr_loader, va_loader, _ = build_loaders(cfg, args.overfit or None,
                                             args.batch_size, args.num_workers)
-    net = DualBranchHeatmapNet(in_ch=len(cfg["tiling"]["bands"]), n_cls=2,
+    n_in = len(cfg["tiling"]["bands"]) + len(cfg["tiling"].get("derived_channels", ()))
+    net = DualBranchHeatmapNet(in_ch=n_in, n_cls=2,
                                backbone=cfg["train"]["backbone"],
                                pretrained=cfg["train"]["pretrained"],
                                out_stride=cfg["train"].get("out_stride", 1)).to(dev)

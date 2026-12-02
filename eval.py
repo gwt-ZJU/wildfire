@@ -41,10 +41,12 @@ def main():
     ids = idx[idx.split == args.split].tile_id.tolist()
     stats = json.load(open(f"{root}/stats.json", encoding="utf-8"))
     ds = WildfireDataset(root, ids, sigma_px=1.0, band_mean=stats["band_mean"],
-                         band_std=stats["band_std"], with_points=True)
+                         band_std=stats["band_std"], with_points=True,
+                         derived_channels=cfg["tiling"].get("derived_channels", ()))
     loader = DataLoader(ds, batch_size=4, num_workers=0, collate_fn=collate_fn)
 
-    net = DualBranchHeatmapNet(in_ch=len(cfg["tiling"]["bands"]), n_cls=2,
+    n_in = len(cfg["tiling"]["bands"]) + len(cfg["tiling"].get("derived_channels", ()))
+    net = DualBranchHeatmapNet(in_ch=n_in, n_cls=2,
                                backbone=cfg["train"]["backbone"],
                                pretrained=False, out_stride=stride).to(dev)
     net.load_state_dict(torch.load(args.ckpt, map_location=dev))
