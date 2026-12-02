@@ -16,3 +16,26 @@ def test_extract_points_counts(tmp_path):
     # 所有点落在 5km 栅格范围内
     assert df.x.between(ROI_BOUNDS[0], ROI_BOUNDS[2]).all()
     assert df.y.between(ROI_BOUNDS[1], ROI_BOUNDS[3]).all()
+
+
+def test_tile_grid_covers_all_points():
+    from src.preprocess.align_and_tile import build_tile_origins
+    W = H = 8335; size = 512; stride = 384
+    origins = build_tile_origins(W, H, size, stride)
+    assert origins[0] == (0, 0)
+    assert origins[-1][0] == H - size and origins[-1][1] == W - size
+    assert all(0 <= r <= H - size and 0 <= c <= W - size for r, c in origins)
+    # 步进覆盖：相邻起点间距 <= stride（末块贴边例外）
+    rs = sorted({r for r, _ in origins})
+    assert all(b - a <= stride for a, b in zip(rs, rs[1:]))
+
+
+def test_point_roundtrip_in_tile():
+    from src.preprocess.align_and_tile import world_to_pixel, tile_local_coords, pixel_to_world
+    # 真实点（audit geojson 首要素）
+    col, row = world_to_pixel(-13534084.238001686, 4835142.6526039895, ROI_BOUNDS, GSD)
+    row0, col0 = 4576, 8192
+    lx, ly = tile_local_coords(col, row, row0, col0)
+    wx, wy = pixel_to_world(col0 + lx, row0 + ly, ROI_BOUNDS, GSD)
+    assert abs(wx - (-13534084.238001686)) < GSD
+    assert abs(wy - 4835142.6526039895) < GSD
