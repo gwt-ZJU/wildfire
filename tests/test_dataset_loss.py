@@ -54,7 +54,8 @@ def test_focal_loss_perfect_and_bad():
     perfect = loss_fn(torch.logit(torch.clamp(tgt, 1e-6, 1 - 1e-6)), tgt)
     bad = loss_fn(torch.zeros_like(tgt), tgt)  # 全预测 0.5
     assert perfect.item() < 0.01 and bad.item() > perfect.item()
-    # 背景主导 sanity：纯背景 target 的损失应远小于正例均匀分布的损失
+    # 背景置信度方向性：自信背景≈0 损失，自信且全错则巨大
     bg = torch.zeros(1, 2, 32, 32)
-    l_bg = loss_fn(torch.zeros_like(bg), bg)
-    assert l_bg.item() < bad.item()
+    good_bg = loss_fn(torch.full_like(bg, -8.0), bg)
+    wrong_bg = loss_fn(torch.full_like(bg, 8.0), bg)
+    assert good_bg.item() < 0.01 and wrong_bg.item() > 1.0

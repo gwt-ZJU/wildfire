@@ -13,4 +13,5 @@ class PenaltyReducedFocalLoss(nn.Module):
         pos = (target == 1).float()
         pos_loss = torch.log(pred) * (1 - pred).pow(self.alpha) * pos
         neg_loss = pred.pow(self.beta) * torch.log(1 - pred) * (1 - pos)
-        return -(pos_loss.sum() + neg_loss.sum())
+        n_pos = pos.sum().clamp(min=1.0)
+        return -(pos_loss.sum() + neg_loss.sum()) / n_pos
