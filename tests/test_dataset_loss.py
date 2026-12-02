@@ -43,3 +43,18 @@ def test_dataset_normalization_and_with_points(tmp_path):
     pre, post, hm, pts = ds[0]
     assert torch.allclose(pre, torch.zeros_like(pre), atol=0.1)  # (127-127)/50
     assert pts == [[10.0, 20.0, 0]]
+
+
+def test_focal_loss_perfect_and_bad():
+    from src.losses.multitask_loss import PenaltyReducedFocalLoss
+    loss_fn = PenaltyReducedFocalLoss(alpha=2.0, beta=4.0)
+    tgt = torch.zeros(1, 2, 32, 32)
+    tgt[0, 1, 10, 10] = 1.0
+    tgt[0, 0, 20, 5] = 1.0
+    perfect = loss_fn(torch.logit(torch.clamp(tgt, 1e-6, 1 - 1e-6)), tgt)
+    bad = loss_fn(torch.zeros_like(tgt), tgt)  # 全预测 0.5
+    assert perfect.item() < 0.01 and bad.item() > perfect.item()
+    # 背景主导 sanity：纯背景 target 的损失应远小于正例均匀分布的损失
+    bg = torch.zeros(1, 2, 32, 32)
+    l_bg = loss_fn(torch.zeros_like(bg), bg)
+    assert l_bg.item() < bad.item()
