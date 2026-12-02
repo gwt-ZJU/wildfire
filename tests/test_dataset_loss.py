@@ -23,6 +23,12 @@ def test_heatmap_peaks_at_points(tmp_path):
     assert hm[1, 200, 100] == hm[1].max() and hm[0, 60, 300] == hm[0].max()  # 峰在点上(行=py)
     assert hm.max() <= 1.0 and hm.sum() > 2  # 非退化
     assert hm[0, 200, 100] == 0.0 and hm[1, 60, 300] == 0.0  # 通道互不串扰
+    # 亚像素点：最近像素必须恰为 1.0（CenterNet 锚点），防 loss 正掩码清空
+    hm2 = make_gaussian_heatmap((512, 512), [[100.5, 200.5, 1]], sigma_px=4.0)
+    assert hm2[1, 201, 101] == 1.0 and hm2.max() == 1.0
+    # /4 网格：shape 仍传全分辨率，σ 为该网格单位；floor(100.5/4+0.5)=25, floor(200.5/4+0.5)=50
+    hm4 = make_gaussian_heatmap((512, 512), [[100.5, 200.5, 1]], sigma_px=4.0, out_stride=4)
+    assert hm4.shape == (2, 128, 128) and hm4[1, 50, 25] == 1.0 and hm4.max() == 1.0
     _fake_tile(str(tmp_path), "t0", pts)
     ds = WildfireDataset(str(tmp_path), ["t0"], mode="heatmap", sigma_px=4.0)
     pre, post, heatmap = ds[0]

@@ -22,8 +22,9 @@ BACKBONES = {
 
 
 class DualBranchHeatmapNet(nn.Module):
-    def __init__(self, in_ch=4, n_cls=2, backbone="resnet50", pretrained=True):
+    def __init__(self, in_ch=4, n_cls=2, backbone="resnet50", pretrained=True, out_stride=1):
         super().__init__()
+        self.out_stride = out_stride
         factory, chs, weights_enum = BACKBONES[backbone]
         m = factory(weights=weights_enum if pretrained else None)
         conv1 = m.conv1
@@ -53,5 +54,6 @@ class DualBranchHeatmapNet(nn.Module):
         for i in reversed(range(4)):
             d = self.lateral[i](torch.cat([fp[i], fo[i], (fp[i] - fo[i]).abs()], dim=1))
             x = d if x is None else d + F.interpolate(x, size=d.shape[-2:], mode="nearest")
-        x = F.interpolate(x, scale_factor=4, mode="bilinear", align_corners=False)  # /4 -> 全分辨率
-        return self.head(x)
+        if self.out_stride == 1:
+            x = F.interpolate(x, scale_factor=4, mode="bilinear", align_corners=False)  # /4 -> 全分辨率
+        return self.head(x)  # out_stride=4: (B,n_cls,H/4,W/4)；=1: (B,n_cls,H,W) 兼容旧路径

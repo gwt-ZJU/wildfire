@@ -29,6 +29,10 @@ train:
   weight_decay: 1.0e-4
   backbone: resnet50
   pretrained: true
+  decoder_lr_mult: 1.0    # 本轮单变量：只验 /4 设计（解码器与骨干同 lr）
+  out_stride: 4           # CenterNet 式 /4 热图训练+解码（模型/数据集/解码统一从此读）
+  grad_clip_norm: 10.0
+  warmup_epochs: 5
   num_workers: 4
   amp: true
 eval:

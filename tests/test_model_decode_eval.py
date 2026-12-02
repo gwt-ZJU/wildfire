@@ -44,6 +44,27 @@ def test_decode_cross_channel_nms_and_topk():
     assert len(peaks) == 1 and peaks[0][2] == 0  # 保留 ch0 高分
 
 
+def test_model_stride4_output_shape():
+    from src.models.bitemporal_pointnet import DualBranchHeatmapNet
+    net = DualBranchHeatmapNet(in_ch=4, n_cls=2, backbone="resnet50",
+                               pretrained=False, out_stride=4)
+    out = net(torch.randn(2, 4, 128, 128), torch.randn(2, 4, 128, 128))
+    assert out.shape == (2, 2, 32, 32)  # /4：head 直接输出 stride 网格
+    assert torch.isfinite(out).all()
+
+
+def test_decode_stride4_roundtrip():
+    from src.datasets.wildfire_dataset import make_gaussian_heatmap
+    from src.utils.decoders import decode_peaks
+    # 点 (400,240) -> /4 网格锚点 (100,60) -> decode 坐标乘回 512 空间
+    hm4 = make_gaussian_heatmap((512, 512), [[400.0, 240.0, 0]], sigma_px=1.0, out_stride=4)
+    assert hm4.shape == (2, 128, 128)
+    peaks = decode_peaks(hm4, threshold=0.3, topk=8, nms_radius_px=6, out_stride=4)
+    assert len(peaks) == 1
+    x, y, c, s = peaks[0]
+    assert abs(x - 400) <= 4 and abs(y - 240) <= 4 and c == 0 and s > 0.99
+
+
 def test_evaluator_perfect_partial_and_far():
     from src.utils.evaluator import match_and_score
     gt = [(100.0, 200.0, 1), (300.0, 60.0, 0), (400.0, 400.0, 1)]
