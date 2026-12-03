@@ -398,9 +398,10 @@ Expected: FAIL（`ImportError`）
 def build_export_config(cell: dict, phase: str, gsd: float = GSD,
                         folder: str = DRIVE_FOLDER) -> dict:
     """构造 toDrive 导出参数。dimensions+crsTransform 锁定网格（无 region/scale，
-    边缘格用 cells.json 的实际像素数），origin=格左上角。"""
+    边缘格用 cells.json 的实际像素数），origin=格左上角。fileDimensions=8448
+    （shardSize 256 的倍数、≥8335、≤10000）防止单文件超限被 EE 自动切片改名。"""
     xmin, _ymin, _xmax, ymax = cell["bounds_3857"]
-    name = f"camp_r{cell['r']:02d}_c{cell['c']:02d}_{phase}"
+    name = f"{FIRE_NAME.lower()}_r{cell['r']:02d}_c{cell['c']:02d}_{phase}"
     return {
         "description": name,
         "fileNamePrefix": name,
@@ -409,7 +410,15 @@ def build_export_config(cell: dict, phase: str, gsd: float = GSD,
         "crsTransform": [gsd, 0.0, xmin, 0.0, -gsd, ymax],
         "dimensions": f"{cell['width_px']}x{cell['height_px']}",
         "maxPixels": 10_000_000_000,
+        "fileDimensions": 8448,
     }
+```
+
+**Task 4 修订（2026-12-02，Task 4 质量审查 Critical #1 / Minor #4 采纳）**：在返回 dict 中加入 `"fileDimensions": 8448`——满格 8335×8335×4 波段 uint8 原始约 278MB，超过 EE Drive 单文件默认上限（1<<28=268MB），未指定 fileDimensions 时会被自动切成多个 `prefix-yMin-xMin` 文件，破坏 180 文件契约与 verify 存在性检查；8448 是 256 的倍数且 ≥8335，图像会被裁剪回整格 → 恰好一个文件。同时 `name` 前缀改由 `FIRE_NAME.lower()` 派生。对应地，`test_exact_config` 追加断言 `cfg["fileDimensions"] == 8448`，键集合断言改为：
+
+```python
+        assert set(cfg) == {"description", "fileNamePrefix", "folder", "crs",
+                             "crsTransform", "dimensions", "maxPixels", "fileDimensions"}
 ```
 
 - [ ] **Step 4: 运行确认通过**
@@ -426,6 +435,33 @@ cd K:/code/global_wildfire/code && git add scripts/export_naip_to_drive.py tests
 ---
 
 ### Task 5: EE 薄层 + manifest 组装（纯函数部分 TDD）
+
+**Task 5 修订（2026-12-02，Task 4 质量审查 Important #3 采纳）**：除下列任务内容外，还需给 `load_cells_doc` 增加语义校验（防止重生的 cells.json 携带不同 GSD/格宽时，导出仍用模块常量造成内外不一致），并在模块常量区加 `CELL_SIZE_M = 5000.0`：
+
+```python
+# load_cells_doc 的 schema 校验循环后追加：
+    if abs(grid["gsd"] - GSD) > 1e-12:
+        raise ValueError(f"grid gsd {grid['gsd']} != 模块常量 {GSD}")
+    if abs(grid["cell_size_m"] - CELL_SIZE_M) > 1e-9:
+        raise ValueError(f"cell_size_m {grid['cell_size_m']} != {CELL_SIZE_M}")
+```
+
+对应追加 2 个测试（`TestLoadCellsDoc` 内）：
+
+```python
+    def test_gsd_mismatch_raises(self):
+        from scripts.export_naip_to_drive import load_cells_doc
+        doc = _mini_doc(); doc["grid"]["gsd"] = 1.0
+        with pytest.raises(ValueError, match="gsd"):
+            load_cells_doc(doc)
+
+    def test_cell_size_mismatch_raises(self):
+        from scripts.export_naip_to_drive import load_cells_doc
+        doc = _mini_doc(); doc["grid"]["cell_size_m"] = 4000.0
+        with pytest.raises(ValueError, match="cell_size_m"):
+            load_cells_doc(doc)
+```
+
 
 **Files:**
 - Modify: `scripts/export_naip_to_drive.py`
@@ -958,10 +994,15 @@ def check_raster(path: Path, exp: dict) -> list[dict]:
             if abs(t.c - xmin) > BOUNDS_TOL_M or abs(t.f - ymax) > BOUNDS_TOL_M:
                 fail("origin", f"origin ({t.c},{t.f}) != ({xmin},{ymax})")
             b = ds.bounds
-            if (abs(b.left - xmin) > BOUNDS_TOL_M or abs(b.bottom - ymin) > BOUNDS_TOL_M
-                    or abs(b.right - xmax) > BOUNDS_TOL_M or abs(b.top - ymax) > BOUNDS_TOL_M):
-                fail("bounds", f"{(b.left, b.bottom, b.right, b.top)} != "
-                               f"{(xmin, ymin, xmax, ymax)}")
+            # 左/上（origin）严格 1e-6；右/下由 origin+dims*gsd 派生——cells.json 的
+            # width_px=round(w/gsd)，名义 bounds 与导出网格右/下边可差半像元
+            # （Task 4 质量审查 Important #2：36 个边缘格在 1e-6 全边容差下会系统性误报）
+            half_px = exp["gsd"] / 2 + 1e-6
+            if abs(b.left - xmin) > BOUNDS_TOL_M or abs(b.top - ymax) > BOUNDS_TOL_M:
+                fail("bounds", f"left/top {(b.left, b.top)} != {(xmin, ymax)}")
+            if abs(b.right - xmax) > half_px or abs(b.bottom - ymin) > half_px:
+                fail("bounds", f"right/bottom {(b.right, b.bottom)} != "
+                               f"{(xmax, ymax)} (±{half_px:.4f}m 半像元)")
     except Exception as e:  # 文件损坏/缺band等
         fail("open", repr(e))
     return issues
@@ -1089,6 +1130,40 @@ if __name__ == "__main__":
 1. `check_adjacency` 的 `phase_key` 在 `main` 中通过 `re.sub(r"\d{4}", "", 文件名)` 消除年份（`camp_r00_c00_before` vs `..._after`），使灾前/灾后分别组内检查。单测直接传自定义 lambda。
 2. `nir_heuristic` 返回 None 或 "WARN: ..." 字符串，绝不产生 FAIL（设计如此，启发式不误杀）。
 3. `check_raster` 中 `import rasterio` 放函数内：与 conftest 的 `ensure_dlls()` 前置引导顺序兼容（rasterio 依赖 DLL 加载）。
+
+**Task 8 修订（2026-12-02，Task 4 质量审查采纳）**：
+
+(a) bounds 容差已按上文改为「左/上严格 1e-6，右/下 ±半像元」（`half_px = exp["gsd"]/2 + 1e-6`）。对应追加 2 个测试：
+
+```python
+    def test_edge_rounding_bounds_pass(self, tmp_path):
+        """边缘格名义右/下界与像素网格差 <半像元（round 取整）应 PASS。"""
+        from scripts.verify_naip_drive_export import check_raster
+        nominal = [0.0, 0.0, 64 * GSD + 0.11, 64 * GSD + 0.11]
+        p = _write_tif(tmp_path / "edge.tif", nominal)  # 实际右/下=64*GSD，差0.11m<0.3m
+        assert check_raster(p, _exp(nominal)) == []
+
+    def test_beyond_half_pixel_fails(self, tmp_path):
+        from scripts.verify_naip_drive_export import check_raster
+        nominal = [0.0, 0.0, 64 * GSD + 0.5, 64 * GSD + 0.5]  # 差 0.5m > 半像元
+        p = _write_tif(tmp_path / "off.tif", nominal)
+        issues = check_raster(p, _exp(nominal))
+        assert any(i["check"] == "bounds" and i["status"] == "FAIL" for i in issues)
+```
+
+(b) `main()` 在逐条校验后追加「目录意外文件」防护（捕捉 EE 切片产物 `prefix-yMin-xMin`、重试残留副本）：
+
+```python
+    # 目录里不应存在的文件（EE 自动切片产物 / 重试残留，均破坏 180 文件契约）
+    known = {e["drive_file"] for e in entries.values()}
+    for extra in sorted(args.download_dir.glob("*.tif")):
+        if extra.name not in known:
+            rows.append({"file": extra.name, "check": "unexpected_file",
+                         "status": "FAIL", "detail": "不在 manifest 中（疑似 EE 切片/残留副本）"})
+            n_fail += 1
+```
+
+（注意：`verification_report.csv` 写在下载目录，glob 仅匹配 `*.tif`，不会自匹配。）
 
 - [ ] **Step 4: 运行确认通过**
 
