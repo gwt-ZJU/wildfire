@@ -55,6 +55,18 @@ class TestLoadCellsDoc:
         with pytest.raises(ValueError, match="gsd"):
             load_cells_doc(doc)
 
+    def test_gsd_mismatch_raises(self):
+        from scripts.export_naip_to_drive import load_cells_doc
+        doc = _mini_doc(); doc["grid"]["gsd"] = 1.0
+        with pytest.raises(ValueError, match="gsd"):
+            load_cells_doc(doc)
+
+    def test_cell_size_mismatch_raises(self):
+        from scripts.export_naip_to_drive import load_cells_doc
+        doc = _mini_doc(); doc["grid"]["cell_size_m"] = 4000.0
+        with pytest.raises(ValueError, match="cell_size_m"):
+            load_cells_doc(doc)
+
 
 @pytest.mark.skipif(
     not (Path(__file__).resolve().parents[1] / "data" / "raw" / "mtbs_boundaries.gpkg").exists(),
@@ -163,3 +175,22 @@ class TestBuildExportConfig:
                 "width_px": 5560, "height_px": 7207}
         cfg = build_export_config(cell, "after_2020", gsd=0.6, folder="f")
         assert cfg["dimensions"] == "5560x7207"
+
+
+class TestManifestEntry:
+    def test_entry_structure(self):
+        from scripts.export_naip_to_drive import manifest_entry
+        cell = {"id": "04_04", "r": 4, "c": 4,
+                "bounds_3857": [1.0, 2.0, 3.0, 4.0], "width_px": 8335, "height_px": 8335}
+        prov = {"timing_class": "pre_fire", "timing_basis": "system:time_start",
+                "source_scene_ids": ["s1"], "acquisition_dates": ["2018-07-17"]}
+        entry = manifest_entry(cell, "before_2018", prov)
+        assert entry["drive_file"] == "camp_r04_c04_before_2018.tif"
+        assert entry["cell_id"] == "04_04"
+        assert entry["phase"] == "before_2018"
+        assert entry["expected"]["crs"] == "EPSG:3857"
+        assert entry["expected"]["bands"] == ["R", "G", "B", "N"]
+        assert entry["expected"]["dtype"] == "uint8"
+        assert entry["expected"]["bounds_3857"] == [1.0, 2.0, 3.0, 4.0]
+        assert entry["expected"]["width_px"] == 8335
+        assert entry["provenance"] == prov

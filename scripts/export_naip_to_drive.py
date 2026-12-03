@@ -28,6 +28,7 @@ BANDS = ["R", "G", "B", "N"]
 FIRE_NAME = "CAMP"
 FIRE_DATE = "2018-11-08"
 GSD = 0.5998800239952009
+CELL_SIZE_M = 5000.0
 DRIVE_FOLDER = "camp_full_fire_naip"
 PHASES = ("before_2018", "after_2020")
 # 时间窗严格以起火日为界（filterDate 右端 exclusive）
@@ -59,6 +60,10 @@ def load_cells_doc(doc: dict) -> dict:
         for k in ("id", "r", "c", "bounds_3857", "width_px", "height_px"):
             if k not in c:
                 raise ValueError(f"cell {c.get('id')} 缺少字段: {k}")
+    if abs(grid["gsd"] - GSD) > 1e-12:
+        raise ValueError(f"grid gsd {grid['gsd']} != 模块常量 {GSD}")
+    if abs(grid["cell_size_m"] - CELL_SIZE_M) > 1e-9:
+        raise ValueError(f"cell_size_m {grid['cell_size_m']} != {CELL_SIZE_M}")
     return doc
 
 
@@ -128,3 +133,64 @@ def build_export_config(cell: dict, phase: str, gsd: float = GSD,
         "maxPixels": 10_000_000_000,
         "fileDimensions": 8448,
     }
+
+
+def manifest_entry(cell: dict, phase: str, provenance: dict) -> dict:
+    """manifest 单条记录：期望规格（供 verify 脚本核对）+ 日期 provenance。"""
+    return {
+        "drive_file": f"{FIRE_NAME.lower()}_r{cell['r']:02d}_c{cell['c']:02d}_{phase}.tif",
+        "cell_id": cell["id"],
+        "phase": phase,
+        "fire_name": FIRE_NAME,
+        "fire_date": FIRE_DATE,
+        "expected": {
+            "crs": "EPSG:3857", "bands": list(BANDS), "dtype": "uint8",
+            "gsd": GSD, "bounds_3857": list(cell["bounds_3857"]),
+            "width_px": cell["width_px"], "height_px": cell["height_px"],
+        },
+        "provenance": provenance,
+    }
+
+
+# ---- EE 薄层（网络边界，无单元测试；Task 9 集成放行） ----
+def init_ee(project: str | None = None) -> None:
+    import ee
+    ee.Initialize(project=project)  # None -> 用 earthengine set_project 的默认项目
+
+
+def _cell_region(cell_bounds: list[float]):
+    import ee
+    return ee.Geometry.Rectangle(cell_bounds, proj="EPSG:3857", geodesic=False)
+
+
+def cell_scenes(cell_bounds: list[float], phase: str) -> list[dict]:
+    """查询覆盖该格的源景 id+time_ms（窗口由 PHASE_WINDOWS 界定，右端 exclusive）。"""
+    import ee
+    w0, w1 = PHASE_WINDOWS[phase]
+    col = (ee.ImageCollection(NAIP_COLLECTION)
+           .filterBounds(_cell_region(cell_bounds))
+           .filterDate(w0, w1))
+    ids = col.aggregate_array("system:id").getInfo()
+    times = col.aggregate_array("system:time_start").getInfo()
+    return [{"id": i, "time_ms": t} for i, t in zip(ids, times)]
+
+
+def build_mosaic(cell_bounds: list[float], phase: str):
+    """该格该时相的 RGBN uint8 mosaic（覆盖外填 0，与既有 nodata=0 约定一致）。"""
+    import ee
+    w0, w1 = PHASE_WINDOWS[phase]
+    return (ee.ImageCollection(NAIP_COLLECTION)
+            .filterBounds(_cell_region(cell_bounds))
+            .filterDate(w0, w1)
+            .mosaic()
+            .select(BANDS)
+            .unmask(0)
+            .toUint8())
+
+
+def submit_cell(mosaic, config: dict) -> str:
+    """提交 toDrive 任务，返回 task_id。"""
+    import ee
+    task = ee.batch.Export.image.toDrive(image=mosaic, **config)
+    task.start()
+    return task.id
