@@ -83,3 +83,29 @@ def assert_grid_matches_perimeter(doc: dict, gpkg_path: Path, buffer_m: float = 
     cols = math.ceil((bbox[2] - bbox[0]) / grid["cell_size_m"])
     if (rows, cols) != (grid["rows"], grid["cols"]):
         raise AssertionError(f"行列数不一致: 重算 {rows}x{cols} vs 清单 {grid['rows']}x{grid['cols']}")
+
+
+def _ms_to_date(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+
+
+def check_dates(scenes: list[dict], phase: str, fire_epoch_ms: int) -> dict:
+    """纯函数：断言该格源景全部位于起火日的正确一侧，返回 provenance 记录。
+
+    scenes: [{"id": str, "time_ms": int}]。任何违规抛 ValueError（调用方跳过该格，
+    绝不静默导出错误时相）。
+    """
+    if not scenes:
+        raise ValueError("无 NAIP 覆盖")
+    is_before = phase.startswith("before")
+    bad = [s for s in scenes if (s["time_ms"] >= fire_epoch_ms) == is_before]
+    if bad:
+        raise ValueError(
+            f"时相违规: {phase} 含起火日{'后' if is_before else '前'}拍摄的场景 "
+            f"{[s['id'] for s in bad]}")
+    return {
+        "timing_class": "pre_fire" if is_before else "post_fire",
+        "timing_basis": "system:time_start",
+        "source_scene_ids": sorted(s["id"] for s in scenes),
+        "acquisition_dates": sorted(_ms_to_date(s["time_ms"]) for s in scenes),
+    }

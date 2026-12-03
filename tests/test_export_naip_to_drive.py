@@ -1,5 +1,6 @@
 # tests/test_export_naip_to_drive.py
 """export_naip_to_drive 纯函数测试：网格加载/日期断言/导出参数/清单组装/状态过滤。"""
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -55,22 +56,26 @@ class TestLoadCellsDoc:
             load_cells_doc(doc)
 
 
+@pytest.mark.skipif(
+    not (Path(__file__).resolve().parents[1] / "data" / "raw" / "mtbs_boundaries.gpkg").exists(),
+    reason="mtbs_boundaries.gpkg untracked (data/raw/ gitignored); local regression anchor",
+)
 class TestAssertGridMatchesPerimeter:
     def test_real_camp_gpkg_passes(self):
         """真实 CAMP 边界重算 bbox 与既知网格一致（回归锚点）。"""
         from scripts.export_naip_to_drive import (
-            GRID_BBOX_CAMP_3857, assert_grid_matches_perimeter, load_cells_doc,
+            DEFAULT_GPKG, GRID_BBOX_CAMP_3857, assert_grid_matches_perimeter, load_cells_doc,
         )
         doc = load_cells_doc(_mini_doc())
         # 用真实 CAMP 网格参数替换合成 bbox（rows=9, cols=10）
         doc["grid"]["bbox_3857"] = list(GRID_BBOX_CAMP_3857)
         doc["grid"]["rows"], doc["grid"]["cols"] = 9, 10
         assert_grid_matches_perimeter(
-            doc, Path("data/raw/mtbs_boundaries.gpkg"), buffer_m=500.0)
+            doc, DEFAULT_GPKG, buffer_m=500.0)
 
     def test_drifted_bbox_raises(self):
         from scripts.export_naip_to_drive import (
-            GRID_BBOX_CAMP_3857, assert_grid_matches_perimeter, load_cells_doc,
+            DEFAULT_GPKG, GRID_BBOX_CAMP_3857, assert_grid_matches_perimeter, load_cells_doc,
         )
         doc = load_cells_doc(_mini_doc())
         drifted = list(GRID_BBOX_CAMP_3857); drifted[0] += 5.0
@@ -78,4 +83,48 @@ class TestAssertGridMatchesPerimeter:
         doc["grid"]["rows"], doc["grid"]["cols"] = 9, 10
         with pytest.raises(AssertionError, match="漂移"):
             assert_grid_matches_perimeter(
-                doc, Path("data/raw/mtbs_boundaries.gpkg"), buffer_m=500.0)
+                doc, DEFAULT_GPKG, buffer_m=500.0)
+
+
+FIRE_EPOCH_MS = int(datetime(2018, 11, 8, tzinfo=timezone.utc).timestamp() * 1000)
+D_20180717 = int(datetime(2018, 7, 17, tzinfo=timezone.utc).timestamp() * 1000)
+D_20180721 = int(datetime(2018, 7, 21, tzinfo=timezone.utc).timestamp() * 1000)
+D_20200709 = int(datetime(2020, 7, 9, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+class TestCheckDates:
+    def test_before_ok(self):
+        from scripts.export_naip_to_drive import check_dates
+        scenes = [{"id": "a", "time_ms": D_20180717}, {"id": "b", "time_ms": D_20180721}]
+        prov = check_dates(scenes, "before_2018", FIRE_EPOCH_MS)
+        assert prov["timing_class"] == "pre_fire"
+        assert prov["timing_basis"] == "system:time_start"
+        assert prov["acquisition_dates"] == ["2018-07-17", "2018-07-21"]
+        assert prov["source_scene_ids"] == ["a", "b"]
+
+    def test_after_ok(self):
+        from scripts.export_naip_to_drive import check_dates
+        prov = check_dates([{"id": "x", "time_ms": D_20200709}], "after_2020", FIRE_EPOCH_MS)
+        assert prov["timing_class"] == "post_fire"
+
+    def test_before_with_postfire_scene_raises(self):
+        from scripts.export_naip_to_drive import check_dates
+        scenes = [{"id": "a", "time_ms": D_20180717}, {"id": "bad", "time_ms": D_20200709}]
+        with pytest.raises(ValueError, match="时相违规"):
+            check_dates(scenes, "before_2018", FIRE_EPOCH_MS)
+
+    def test_after_with_prefire_scene_raises(self):
+        from scripts.export_naip_to_drive import check_dates
+        with pytest.raises(ValueError, match="时相违规"):
+            check_dates([{"id": "bad", "time_ms": D_20180717}], "after_2020", FIRE_EPOCH_MS)
+
+    def test_empty_scenes_raises(self):
+        from scripts.export_naip_to_drive import check_dates
+        with pytest.raises(ValueError, match="无 NAIP 覆盖"):
+            check_dates([], "before_2018", FIRE_EPOCH_MS)
+
+    def test_windows_bisect_fire_date(self):
+        """时间窗常量必须以起火日为界（窗口端点 == FIRE_DATE）。"""
+        from scripts.export_naip_to_drive import FIRE_DATE, PHASE_WINDOWS
+        assert PHASE_WINDOWS["before_2018"][1] == FIRE_DATE
+        assert PHASE_WINDOWS["after_2020"][0] == FIRE_DATE
