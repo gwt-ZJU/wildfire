@@ -114,9 +114,10 @@ def check_dates(scenes: list[dict], phase: str, fire_epoch_ms: int) -> dict:
 def build_export_config(cell: dict, phase: str, gsd: float = GSD,
                         folder: str = DRIVE_FOLDER) -> dict:
     """构造 toDrive 导出参数。dimensions+crsTransform 锁定网格（无 region/scale，
-    边缘格用 cells.json 的实际像素数），origin=格左上角。"""
+    边缘格用 cells.json 的实际像素数），origin=格左上角。
+    fileDimensions=8448（256 的倍数、≥8335、≤10000）防止单文件超限被 EE 自动切片改名。"""
     xmin, _ymin, _xmax, ymax = cell["bounds_3857"]
-    name = f"camp_r{cell['r']:02d}_c{cell['c']:02d}_{phase}"
+    name = f"{FIRE_NAME.lower()}_r{cell['r']:02d}_c{cell['c']:02d}_{phase}"
     return {
         "description": name,
         "fileNamePrefix": name,
@@ -125,4 +126,5 @@ def build_export_config(cell: dict, phase: str, gsd: float = GSD,
         "crsTransform": [gsd, 0.0, xmin, 0.0, -gsd, ymax],
         "dimensions": f"{cell['width_px']}x{cell['height_px']}",
         "maxPixels": 10_000_000_000,
+        "fileDimensions": 8448,
     }

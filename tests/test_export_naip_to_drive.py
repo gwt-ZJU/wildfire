@@ -153,8 +153,9 @@ class TestBuildExportConfig:
         assert cfg["crsTransform"] == [GSD, 0, 100.0, 0, -GSD, 200.0 + 5000]
         assert cfg["dimensions"] == "8335x8335"
         assert cfg["maxPixels"] == 10_000_000_000
+        assert cfg["fileDimensions"] == 8448
         assert set(cfg) == {"description", "fileNamePrefix", "folder", "crs",
-                             "crsTransform", "dimensions", "maxPixels"}
+                             "crsTransform", "dimensions", "maxPixels", "fileDimensions"}
 
     def test_edge_cell_partial_dims(self):
         from scripts.export_naip_to_drive import build_export_config
