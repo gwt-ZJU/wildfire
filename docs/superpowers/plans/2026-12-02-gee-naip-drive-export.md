@@ -12,7 +12,7 @@
 
 **关键既有事实（工程师需知）：**
 - `data/raw/naip_full/cells.json`：`schema_version=1`；`grid` 含 `bbox_3857=[-13556745.842912376, 4807280.54941062, -13508410.38639051, 4851604.0359647665]`、`cell_size_m=5000.0`、`gsd=0.5998800239952009`、`cell_px=8335`、`rows=9`、`cols=10`；`cells[]` 每项含 `id`("04_04")、`r`、`c`、`bounds_3857[xmin,ymin,xmax,ymax]`、`width_px`、`height_px`（边缘格小于 8335）。该文件是运行时产物（未进 git），测试不得依赖它。
-- `data/raw/mtbs_boundaries.gpkg`（**已进 git**）：layer `mtbs_boundaries`，`fire_name='CAMP'`，EPSG:4326。
+- `data/raw/mtbs_boundaries.gpkg`：layer `mtbs_boundaries`，`fire_name='CAMP'`，EPSG:4326。**注意：`data/raw/` 整体被 .gitignore 忽略，此文件未进 git**（仅存在于本机与部署包 tar 中）——依赖它的测试必须加 `skipif` 防护，Task 9 各步骤均以本机存在该文件为前提。
 - `scripts/download_full_fire_naip.py` 可导入复用（测试惯例 `from scripts.download_full_fire_naip import ...`，见 `tests/test_full_fire.py:166`）。
 - GEE 侧事实：NAIP 集合 `USDA/NAIP/DOQQ`，波段名 `R,G,B,N`（uint8）；该区域灾前实拍 2018-07-16~21、灾后 2020-07-08/09；EE 默认项目已 `set_project wildfire-516523`。
 - GEE 任务的 Drive 导出无自定义 TIFF tag 能力 → 日期凭证写入本地 manifest。
