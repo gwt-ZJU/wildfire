@@ -128,3 +128,37 @@ class TestCheckDates:
         from scripts.export_naip_to_drive import FIRE_DATE, PHASE_WINDOWS
         assert PHASE_WINDOWS["before_2018"][1] == FIRE_DATE
         assert PHASE_WINDOWS["after_2020"][0] == FIRE_DATE
+
+    def test_fire_epoch_boundary(self):
+        """起火日当天的景：before 相违规（>=），after 相合法。锁定边界语义。"""
+        from scripts.export_naip_to_drive import check_dates
+        with pytest.raises(ValueError, match="时相违规"):
+            check_dates([{"id": "e", "time_ms": FIRE_EPOCH_MS}],
+                        "before_2018", FIRE_EPOCH_MS)
+        prov = check_dates([{"id": "e", "time_ms": FIRE_EPOCH_MS}],
+                           "after_2020", FIRE_EPOCH_MS)
+        assert prov["timing_class"] == "post_fire"
+
+
+class TestBuildExportConfig:
+    def test_exact_config(self):
+        from scripts.export_naip_to_drive import GSD, build_export_config
+        cell = {"r": 4, "c": 4, "bounds_3857": [100.0, 200.0, 100.0 + 5000, 200.0 + 5000],
+                "width_px": 8335, "height_px": 8335}
+        cfg = build_export_config(cell, "before_2018", gsd=GSD, folder="camp_full_fire_naip")
+        assert cfg["description"] == "camp_r04_c04_before_2018"
+        assert cfg["fileNamePrefix"] == "camp_r04_c04_before_2018"
+        assert cfg["folder"] == "camp_full_fire_naip"
+        assert cfg["crs"] == "EPSG:3857"
+        assert cfg["crsTransform"] == [GSD, 0, 100.0, 0, -GSD, 200.0 + 5000]
+        assert cfg["dimensions"] == "8335x8335"
+        assert cfg["maxPixels"] == 10_000_000_000
+        assert set(cfg) == {"description", "fileNamePrefix", "folder", "crs",
+                             "crsTransform", "dimensions", "maxPixels"}
+
+    def test_edge_cell_partial_dims(self):
+        from scripts.export_naip_to_drive import build_export_config
+        cell = {"r": 8, "c": 9, "bounds_3857": [0.0, 0.0, 3335.0, 4323.0],
+                "width_px": 5560, "height_px": 7207}
+        cfg = build_export_config(cell, "after_2020", gsd=0.6, folder="f")
+        assert cfg["dimensions"] == "5560x7207"
