@@ -12,3 +12,4 @@ tqdm>=4.66
 pytest>=7.4
 requests>=2.31    # scripts/download_full_fire_naip.py（ImageServer 导出）
 pyarrow>=14       # points.parquet 读写（pandas to_parquet 后端）
+earthengine-api>=1.7  # scripts/export_naip_to_drive.py（GEE Drive 导出）
