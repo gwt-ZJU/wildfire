@@ -1,6 +1,7 @@
 # tests/test_export_naip_to_drive.py
 """export_naip_to_drive 纯函数测试：网格加载/日期断言/导出参数/清单组装/状态过滤。"""
-import json
+from pathlib import Path
+
 import pytest
 
 
@@ -46,3 +47,35 @@ class TestLoadCellsDoc:
         doc = _mini_doc(); doc["cells"] = doc["cells"][:3]
         with pytest.raises(ValueError, match="cells 数量"):
             load_cells_doc(doc)
+
+    def test_missing_grid_key(self):
+        from scripts.export_naip_to_drive import load_cells_doc
+        doc = _mini_doc(); del doc["grid"]["gsd"]
+        with pytest.raises(ValueError, match="gsd"):
+            load_cells_doc(doc)
+
+
+class TestAssertGridMatchesPerimeter:
+    def test_real_camp_gpkg_passes(self):
+        """真实 CAMP 边界重算 bbox 与既知网格一致（回归锚点）。"""
+        from scripts.export_naip_to_drive import (
+            GRID_BBOX_CAMP_3857, assert_grid_matches_perimeter, load_cells_doc,
+        )
+        doc = load_cells_doc(_mini_doc())
+        # 用真实 CAMP 网格参数替换合成 bbox（rows=9, cols=10）
+        doc["grid"]["bbox_3857"] = list(GRID_BBOX_CAMP_3857)
+        doc["grid"]["rows"], doc["grid"]["cols"] = 9, 10
+        assert_grid_matches_perimeter(
+            doc, Path("data/raw/mtbs_boundaries.gpkg"), buffer_m=500.0)
+
+    def test_drifted_bbox_raises(self):
+        from scripts.export_naip_to_drive import (
+            GRID_BBOX_CAMP_3857, assert_grid_matches_perimeter, load_cells_doc,
+        )
+        doc = load_cells_doc(_mini_doc())
+        drifted = list(GRID_BBOX_CAMP_3857); drifted[0] += 5.0
+        doc["grid"]["bbox_3857"] = drifted
+        doc["grid"]["rows"], doc["grid"]["cols"] = 9, 10
+        with pytest.raises(AssertionError, match="漂移"):
+            assert_grid_matches_perimeter(
+                doc, Path("data/raw/mtbs_boundaries.gpkg"), buffer_m=500.0)

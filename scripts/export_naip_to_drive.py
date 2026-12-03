@@ -60,3 +60,26 @@ def load_cells_doc(doc: dict) -> dict:
             if k not in c:
                 raise ValueError(f"cell {c.get('id')} 缺少字段: {k}")
     return doc
+
+
+# CAMP 500m 缓冲网格既知 bbox（cells.json grid.bbox_3857 的锚定值，防运行时文件被改）
+GRID_BBOX_CAMP_3857 = (
+    -13556745.842912376, 4807280.54941062, -13508410.38639051, 4851604.0359647665,
+)
+
+
+def assert_grid_matches_perimeter(doc: dict, gpkg_path: Path, buffer_m: float = 500.0,
+                                  tol: float = BBOX_TOL_M) -> None:
+    """火场边界重算 3857 bbox/行列数，与 cells.json 断言一致（防网格漂移）。"""
+    from scripts.download_full_fire_naip import compute_fire_bbox
+    grid = doc["grid"]
+    bbox = compute_fire_bbox(str(gpkg_path), fire_name=doc.get("fire_name", FIRE_NAME),
+                             buffer_m=buffer_m)
+    for a, b, label in zip(bbox, grid["bbox_3857"], "xmin ymin xmax ymax".split()):
+        if abs(a - b) > tol:
+            raise AssertionError(
+                f"cells.json bbox 漂移（{label}）: 重算 {a} vs 清单 {b}（tol={tol}m）")
+    rows = math.ceil((bbox[3] - bbox[1]) / grid["cell_size_m"])
+    cols = math.ceil((bbox[2] - bbox[0]) / grid["cell_size_m"])
+    if (rows, cols) != (grid["rows"], grid["cols"]):
+        raise AssertionError(f"行列数不一致: 重算 {rows}x{cols} vs 清单 {grid['rows']}x{grid['cols']}")
