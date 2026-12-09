@@ -1,0 +1,20 @@
+split:
+  train_ratio: 0.75
+  val_ratio: 0.10
+  test_ratio: 0.15
+  seed: 7
+budget:
+  train_tiles: 30000
+  val_tiles: 3000
+  negative_ratio: 0.15
+positive_tiles:
+  burned_ratio: 0.25
+strata:
+  per_cell_floor_tiles: 30
+vegetation_regions:
+  per_region_floor_tiles: 200
+spatial:
+  grid_cell_max_tiles: 1
+paths:
+  matched_eco_parquet: K:/code/global_wildfire/wui_fire_2012_2022/matched/usgs_points_wui_matched_eco.parquet
+  splits_dir: K:/code/global_wildfire/wui_fire_2012_2022/splits

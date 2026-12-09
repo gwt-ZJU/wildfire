@@ -1,0 +1,20 @@
+{
+  "train": {
+    "points": 653884,
+    "fires": 200,
+    "B_rate": 0.0747,
+    "ecoregions": 13
+  },
+  "val": {
+    "points": 133952,
+    "fires": 14,
+    "B_rate": 0.0421,
+    "ecoregions": 6
+  },
+  "test": {
+    "points": 144387,
+    "fires": 39,
+    "B_rate": 0.0633,
+    "ecoregions": 8
+  }
+}
